@@ -8,9 +8,11 @@ server:
 
 spring:
   application:
-    name: mcp‑tool‑server
+    name: mcp-tool-server
   config:
-    import: optional:nacos
+    # 必须以 "nacos:" 前缀结尾/带 dataId 才会被识别并导入 Nacos 配置中心
+    # optional: 前缀 → Nacos 上无该配置或 Nacos 不可用时跳过，不阻塞启动
+    import: optional:nacos:mcp-tool-server.yml
   # 请求体大小限制：上传大文档入库（原默认：multipart单文件1MB、总请求10MB）
   servlet:
     multipart:
@@ -44,19 +46,33 @@ spring:
 
   cloud:
     nacos:
+      # 配置中心连接信息（spring.config.import = nacos: 模式下在此配置）
+      config:
+        server-addr: 127.0.0.1:8848
+        username: nacos
+        password: nacos
+        namespace: public
       discovery:
         server-addr: 127.0.0.1:8848
         username: nacos
         password: nacos
         namespace: public
         register-enabled: false # 关闭自动注册
-      config:
-        server-addr: 127.0.0.1:8848
-        username: nacos
-        password: nacos
-        namespace: public
-        import-check:
-          enabled: false
+
+# ---- 统一网关直连端点（unify-gateway / spec: gateway-mcp-tools）----
+# 来源凭证校验：X-MCP-Token 须与值一致；enabled=true 且 token 为空 → fail-safe 拒绝全部调用
+#（生产经 MCP_GATEWAY_TOKEN 环境变量注入，与 DubheHub 控制面凭证托管同源）
+mcp:
+  gateway-auth:
+    enabled: true
+    token: ${MCP_GATEWAY_TOKEN:}
+
+# 健康探活：APISIX upstream checks 主动检查端点
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
 
 # 打开自动配置报告，排查404时开启
 debug: true
