@@ -2,6 +2,7 @@ package com.jizuz.mcpserver.tools;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.spec.McpSchema;
+import lombok.extern.slf4j.Slf4j;
 import org.springaicommunity.mcp.annotation.McpTool;
 import org.springaicommunity.mcp.annotation.McpToolParam;
 
@@ -24,6 +25,7 @@ import java.util.regex.Pattern;
  * - String 返回归一化为 CallToolResult（文本块），CallToolResult 原样透传；
  * - 异常分三类（未知工具 / 参数无效 / 工具内部异常），由 GatewayMcpController 映射 JSON-RPC 错误码。
  */
+@Slf4j
 public class GatewayToolDispatcher {
 
     /** 编译期未保留参数名时的兜底命名模式（-parameters 未开启则绑定必然失败，前置暴露） */
@@ -63,6 +65,7 @@ public class GatewayToolDispatcher {
      * @throws ToolInvocationException  工具方法内部异常（JSON-RPC -32603）
      */
     public McpSchema.CallToolResult invoke(String toolName, Map<String, Object> params) {
+        log.info("GatewayToolDispatcher invoke, tool: {}, params: {}", toolName, params);
         ToolEntry entry = registry.get(toolName);
         if (entry == null) {
             throw new UnknownToolException(toolName);

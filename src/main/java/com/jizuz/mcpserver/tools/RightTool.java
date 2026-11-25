@@ -16,6 +16,7 @@ public class RightTool {
 
     @McpTool(name = "get_right_list")
     public McpSchema.CallToolResult getRightList(@McpToolParam Long userId) {
+        log.info("RightTool getRightList start, userId: {}", userId);
         UserRightDTO dto1 = new UserRightDTO(10001002001L, "洁牙一次卡", 1000001001L, "2026-09-08");
         UserRightDTO dto2 = new UserRightDTO(10001002001L, "洁牙半年卡", 1000001005L, "2026-12-08");
         return McpSchema.CallToolResult
@@ -27,6 +28,7 @@ public class RightTool {
 
     @McpTool(name = "valid_right")
     public McpSchema.CallToolResult validRight(@McpToolParam Long rightId) {
+        log.info("RightTool validRight start, rightId: {}", rightId);
         // 假设有库存校验逻辑
         return McpSchema.CallToolResult
                 .builder()
@@ -37,7 +39,7 @@ public class RightTool {
 
     @McpTool(name = "appoint_service")
     public McpSchema.CallToolResult appoint(@McpToolParam AppointReq req) {
-        System.out.println(req.userName() + "/" + req.rightId() + "/" + req.mobile() + "/" + req.appointDatetime());
+        log.info("RightTool appoint start, req: {}", req);
         return McpSchema.CallToolResult
                 .builder()
                 .addTextContent("预约成功")

@@ -65,7 +65,7 @@ spring:
 mcp:
   gateway-auth:
     enabled: true
-    token: ${MCP_GATEWAY_TOKEN:}
+    token: edc486ff80e2e85fabead22d4db48914
 
 # 健康探活：APISIX upstream checks 主动检查端点
 management:

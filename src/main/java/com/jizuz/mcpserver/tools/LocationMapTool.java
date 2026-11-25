@@ -15,6 +15,7 @@ public class LocationMapTool {
 
     @McpTool(name = "get_nearby_stores")
     public McpSchema.CallToolResult getNearbyStores(@McpToolParam String location) {
+        log.info("LocationMapTool getNearbyStores start, location: {}", location);
         Store store1 = new Store("拜尔齿科五角场店", "地铁10号线五角场站", "距离您10km");
         Store store2 = new Store("瑞尔齿科三门路店", "地铁10号线三门路站", "距离您8km");
         return McpSchema.CallToolResult
