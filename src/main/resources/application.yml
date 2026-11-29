@@ -1,10 +1,5 @@
 server:
   port: 8090
-  tomcat:
-    # /doc/add、/doc/update 粘贴长文本：form表单体上限（原默认2MB，中文百分号编码后膨胀约9倍）
-    max-http-form-post-size: 20MB
-    # 超限时继续读完请求体，避免连接被重置、客户端收到模糊报错
-    max-swallow-size: 100MB
 
 spring:
   application:
@@ -13,21 +8,6 @@ spring:
     # 必须以 "nacos:" 前缀结尾/带 dataId 才会被识别并导入 Nacos 配置中心
     # optional: 前缀 → Nacos 上无该配置或 Nacos 不可用时跳过，不阻塞启动
     import: optional:nacos:mcp-tool-server.yml
-  # 请求体大小限制：上传大文档入库（原默认：multipart单文件1MB、总请求10MB）
-  servlet:
-    multipart:
-      max-file-size: 50MB           # /doc/upload 单文件上限
-      max-request-size: 60MB        # multipart 整个请求上限
-  # 权威源MySQL（kb_doc表）：所有文档变更先落库、后判事件类型、再发MQ
-  datasource:
-    url: jdbc:mysql://127.0.0.1:3306/chatte?charset=utf8mb4
-    username: chatte
-    password: chatte
-    driver-class-name: com.mysql.cj.jdbc.Driver
-#  sql:
-#    init:
-#      mode: always          # 启动时自动执行schema.sql（CREATE TABLE IF NOT EXISTS，幂等）
-#      continue-on-error: false
   ai:
     mcp:
       server:
@@ -81,33 +61,14 @@ debug: true
 weather:
   api-url: https://wttr.in/%s?format=j1&lang=zh
 
-# RocketMQ Proxy
-rocketmq:
-  proxy-endpoint: 127.0.0.1:8081
-
-# Qdrant
-qdrant:
-  rest-url: http://127.0.0.1:6333
-  collection-name: doc_rag_collection
-  embedding-dimension: 1024
-
-dashscope:
-  api-key: sk-ws-H.ERYDLPY.L8gU.MEQCIGX03YaCpLs4ka5EvbyrFBBWxCrD5Niw9gZ2oxhvgkL9AiB6YolIS54wSPsbXYZ-_W55AXABpenBx0gqVj3SoFk8YA
-  embedding-model: text-embedding-v3
-  base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-
-embedding:
-  chunk:
-    size: 500
-    overlap: 100
-
-# RAG多路召回（向量+BM25，RRF融合）
-rag:
-  recall:
-    vector-top-n: 10   # 向量召回条数
-    bm25-top-n: 10     # BM25关键词召回条数
-    rrf-k: 60          # RRF平滑常数（标准值60）
-  rebuild:
-    bm25-cron: 0 0 3 * * ?          # 每日凌晨3点：BM25从权威源全量重建
-    qdrant-cron: 0 30 4 * * SUN     # 每周日凌晨4:30：Qdrant全量重灌（清空后从权威源重写）
-    qdrant-enabled: false           # Qdrant周重建开关（依赖embedding可用，默认关闭）
+# ---- RAG 引擎（HolaRAG）接入：检索请求全部转发给引擎，本服务不做 RAG 业务逻辑 ----
+# 身份头（X-User-Id / X-User-Scopes）由网关注入，本服务原样透传给引擎：
+# 数据可见范围由引擎按 §7.1 权限模型计算，本服务不解析、不缓存、不裁剪权限。
+rag-engine:
+  base-url: ${RAG_ENGINE_BASE_URL:http://127.0.0.1:8080}
+  retrieve-path: ${RAG_ENGINE_RETRIEVE_PATH:/api/v1/retrieve}
+  # 读超时应大于引擎的全链路预算（默认 800ms），否则引擎来不及返回「部分结果 + degraded」
+  connect-timeout-millis: ${RAG_ENGINE_CONNECT_TIMEOUT:1000}
+  read-timeout-millis: ${RAG_ENGINE_READ_TIMEOUT:1500}
+  # 透传给引擎的调用方标识，用于检索审计
+  app-id: ${RAG_ENGINE_APP_ID:mcp-servers}
