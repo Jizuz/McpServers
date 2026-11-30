@@ -158,7 +158,7 @@ HolaRAG：身份 → 可见域 → Qdrant + ES BM25 双路并行召回（过滤�
 | 两路皆降级 | 引擎返回空集 + `mode=NONE`，工具如实透出 |
 
 文档 ingestion 与知识库管理面（上传 / 列表 / 详情 / 编辑 / 软删 / 恢复 / 重建索引）全部在 HolaRAG 侧：
-`POST /api/v1/documents` 与 `/api/v1/admin/documents/*`（详见 HolaRAG README §2.10）。
+`POST /api/v1/documents` 与 `/api/v1/admin/documents/*`（详见 HolaRAG README §2.11）。
 
 ## 5. 安全设计
 
