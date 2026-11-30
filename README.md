@@ -1,117 +1,216 @@
-# mcp-servers — 事件驱动双索引 RAG 知识库 + 统一网关 MCP 工具服务器
+# mcp-servers — 统一网关体系下的 MCP 工具服务器
 
-> **一句话定位**：基于 Spring Boot 3 + Spring AI 的 MCP 工具服务器，核心是一座**事件驱动的健康科普 RAG 知识库**（MySQL 权威源 → RocketMQ → Qdrant 稠密 + 进程内 BM25 稀疏双索引，RRF 融合检索），并经 **DubheHub 统一网关**对外提供 6 个带行级权限的工具。
+> **一句话定位**：基于 Java 17 + Spring Boot 3 + Spring AI 的 **MCP 工具服务薄层**：
+> 6 个带行级权限的 MCP 工具经 **DubheHub 统一网关**对外提供，其中知识库检索转发 **HolaRAG 引擎**执行——
+> 本服务不持有索引、数据库、消息队列等任何 RAG 业务逻辑与数据状态。
 >
-> [![Java](https://img.shields.io/badge/Java-17-orange)]() [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.4-brightgreen)]() [![Spring AI](https://img.shields.io/badge/Spring%20AI-1.1.0--M3-green)]() [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20网关直连-blue)]() [![RocketMQ](https://img.shields.io/badge/RocketMQ-5.x-red)]() [![Qdrant](https://img.shields.io/badge/Qdrant-VectorDB-ff5f00)]()
+> [![Java](https://img.shields.io/badge/Java-17-orange)]() [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.4-brightgreen)]() [![Spring AI](https://img.shields.io/badge/Spring%20AI-1.1.0--M3-green)]() [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20网关直连-blue)]() [![Nacos](https://img.shields.io/badge/Nacos-注册%20%2B%20配置-yellow)]() [![RAG](https://img.shields.io/badge/检索后端-HolaRAG-ff5f00)]()
 
-## 1. 在统一网关架构中的位置
+## 1. 系统全景：四仓库协同
+
+mcp-servers 是「多 Agent 医疗问诊平台」的工具供给层，与三个兄弟仓库协同构成完整链路：
 
 ```
-YiBot（LangGraph 多 Agent）
- │ Bearer {agent-token} + X-On-Behalf-Of {用户access}（OBO 行级数据权限）
- ▼
-DubheHub 网关 /agent/v1/mcp/yibot-tools
- │ JWT 验签 → Scope 判定（L1 本地 / L2 高危写在 线裁决）
- │ → 凭证解密注入 X-MCP-Token（调用完成即焚）→ Nacos discovery 选实例
- ▼
-mcp-servers :8090  POST /gateway/mcp（method=工具名直分发）
- │ 校验 X-MCP-Token（防绕过网关直连，fail-safe）
- ▼
-@McpTool 方法执行（RAG 双路检索 / 权益门店 Mock / 实时天气）
-
-注册：Nacos（服务名 mcp-tool-server）· 探活：/actuator/health（APISIX checks）
+Chatte 前端 :5173（React 19，独立仓库）
+  │ Bearer {用户 access}（HS256 · 网关根密钥 K · sub + scopes）
+  ▼
+YiBot :8000（LangGraph 多 Agent 医疗问诊平台，Python）
+  │ 对话 / 业务流量经网关进出；工具调用以 OBO 委托身份发网关：
+  │   Authorization: Bearer {agent-token}  +  X-On-Behalf-Of: {用户 access}
+  ▼
+DubheHub 统一网关 :19080 —— 唯一流量入口（APISIX 数据面 + Spring Boot 控制面）
+  │ 路由 /agent/v1/mcp/yibot-tools（mcp 模式），逐请求：
+  │   ① agent-token + OBO 用户令牌验签（同根密钥 K）
+  │   ② Scope 行级权限裁决（L1 本地 / L2 高危写在线裁决）
+  │   ③ 凭证信封解密 → 注入 X-MCP-Token（转发即焚）
+  │   ④ 注入 X-User-Id / X-User-Scopes（覆盖外部同名头，伪造无效）
+  │   ⑤ 限流 / 熔断 / 重试管控 / 审计哈希链
+  │   ⑥ Nacos discovery 选实例（/actuator/health 主动探活）
+  ▼
+mcp-servers :8090（本仓库 · Java 17 + Spring Boot 3 + Spring AI）
+  │ POST /gateway/mcp：X-MCP-Token 校验 → method=工具名直分发 → @McpTool 执行
+  │ search_knowledge_base → RagEngineClient（透传身份头 + X-App-Id，超时受控）
+  ▼
+HolaRAG RAG 引擎（Java，独立部署）
+  身份 → 可见域（acl_user_group）→ Qdrant 向量 + ES BM25 双路并行召回
+  → RRF 融合 → MySQL 回表校验 → 检索审计（audit_query_log）
 ```
 
-**双端点分工**：
+| 仓库 | 技术栈 | 在链路中的角色 |
+|---|---|---|
+| **mcp-servers**（本仓库） | Java 17 · Spring Boot 3 · Spring AI | MCP 工具服务薄层：协议适配 + 工具封装 + 身份透传 |
+| DubheHub | APISIX（Lua 插件链）+ Spring Boot | 统一网关：验签 / 行级权限 / 限流熔断 / 凭证托管即焚 / 审计；控制面管 agent-token 签发与工具注册元数据（能力集市） |
+| YiBot | Python · LangGraph | 多 Agent 医疗问诊平台（工具调用方）；会话管理面签发网关可验签的用户 access |
+| HolaRAG | Java · Spring Boot | RAG 引擎：解析 / 分块 / 双索引 / 混合检索 / 权限 / 审计 / 知识库管理面 |
+| Chatte | React 19 | 前端（独立仓库，外部依赖） |
+
+**一次工具调用的完整链路**（以知识库检索为例）：YiBot（supervisor 判定需检索）携 agent-token + OBO 用户 access 调网关 → 网关验签、按工具 scope 裁决行级权限、注入 X-MCP-Token 与用户身份头、Nacos 选实例 → 本服务 `/gateway/mcp` 校验来源凭证、直分发到 `search_knowledge_base` → `RagEngineClient` 透传身份调 HolaRAG → 引擎按身份计算可见域、双路召回融合回表 → 结果逐层返回，全过程入引擎检索审计表。
+
+## 2. 架构设计
+
+### 2.1 薄层定位与职责边界
+
+本服务是「MCP 协议 ⇄ 业务能力」之间的纯适配层，刻意保持**无状态、无数据依赖**：
+
+| 只做 | 不做（由谁承担） |
+|---|---|
+| MCP 协议适配（标准 + 网关直连双端点） | 鉴权验签 / 限流 / 熔断 / 服务治理（DubheHub 网关） |
+| 工具参数校验与规范化 | RAG 全部业务逻辑：解析 / 分块 / 索引 / 召回 / 融合 / 审计（HolaRAG） |
+| 检索结果渲染（面向模型的文本） | 权限判定：不解析 scope、不缓存权限、不计算可见范围（HolaRAG 按网关身份计算） |
+| 网关注入身份的采集与透传 | 数据持久化：无数据库 / MQ / 向量库连接（权威源在 HolaRAG） |
+
+进程内没有索引、没有解析、没有分块、没有向量库连接、没有消息中间件连接——
+引擎不可用只影响检索工具本身（明确报错），不阻断服务启动。
+
+### 2.2 双端点设计
+
 | 端点 | 协议 | 用途 |
 |---|---|---|
-| `POST /mcp` | 标准 MCP Streamable HTTP（initialize 握手 + tools/call） | 本地调试/第三方标准 MCP 客户端（不注册网关路由） |
-| `POST /gateway/mcp` | 网关约定：`{"jsonrpc":"2.0","method":"<工具名>","params":{...}}` | **生产唯一入口**：网关透传直分发；`X-MCP-Token` 校验（`mcp.gateway-auth.enabled=true` 且 token 空 → fail-safe 全拒） |
+| `POST /mcp` | 标准 MCP Streamable HTTP（initialize 握手 + tools/call，keep-alive 30s） | 本地调试 / 第三方标准 MCP 客户端（不注册网关路由） |
+| `POST /gateway/mcp` | 网关约定：简化 JSON-RPC 2.0，`method` = 工具名直分发 | **生产唯一入口**：网关透传直分发；`X-MCP-Token` 来源校验 |
 
-## 2. 六个 MCP 工具与权限模型（控制面集市注册）
+网关直连报文（生产链路）：
 
-| 工具 | 参数 | required_scopes | 风险级 | 说明 |
+```json
+POST /gateway/mcp
+X-MCP-Token: <与 DubheHub 控制面凭证托管同源>
+
+{"jsonrpc":"2.0","id":1,"method":"search_knowledge_base","params":{"query":"高血压怎么控制","topK":3}}
+
+→ {"jsonrpc":"2.0","id":1,"result":{"content":[...],"structuredContent":...}}
+```
+
+### 2.3 网关直连分发器：新增工具零样板
+
+`GatewayToolDispatcher` 启动时扫描容器中全部 `@McpTool` 注解方法，建立「工具名 → (bean, Method)」注册表（`name` 属性优先于方法名）：
+
+- **参数绑定**：Jackson 按参数名绑定（数值等跨类型自动转换）；`required=false` 的参数缺失绑 null，必填缺失映射 `-32602`；编译期未保留参数名（缺 `-parameters`）时前置报错，而非运行时静默失败；
+- **返回归一化**：`String` 与 `McpSchema.CallToolResult` 双返回类型统一为标准 `content` + `structuredContent` 字段，与 MCP 规范及客户端解析兼容；
+- **异常三分**：未知工具 / 参数无效 / 工具内部异常，由 Controller 映射 JSON-RPC 错误码；
+- **零样板**：写一个 `@McpTool` 方法即同时生效于标准端点与网关直连端点，无需注册、无需额外配置。
+
+### 2.4 身份透传链（行级权限的地基）
+
+用户身份**绝不作为 MCP 工具入参**（入参可被调用方任意指定，等于自证身份），全链路只走网关注入的请求头：
+
+```
+DubheHub 注入 X-User-Id / X-User-Scopes（覆盖外部同名头，伪造无效）
+  → GatewayIdentityFilter（最高优先级 Filter）采集
+  → GatewayIdentityContext（请求级 ThreadLocal；finally 清理，防线程池串号）
+  → RagEngineClient 透传给 HolaRAG（另加 X-App-Id 供检索审计）
+  → 引擎按身份计算可见域；身份缺失即 401（双保险）
+```
+
+本服务对 scope 只透传、不解析、不缓存、不裁剪——数据可见范围的唯一裁决点在引擎。
+
+### 2.5 注册、探活与配置
+
+- **Nacos**：服务名 `mcp-tool-server`；关闭自动注册，就绪后延迟 2s、以固定端口手动注册（`NacosDelayedRegister`），规避 Nacos Client STARTING 时序问题与 `port=0` 注册；
+- **探活**：`/actuator/health` 供 APISIX upstream checks 主动健康检查 + 被动失败摘除；
+- **配置中心**：`optional:nacos:mcp-tool-server.yml` 导入，Nacos 不可用或无配置时跳过，不阻塞启动。
+
+## 3. 六个 MCP 工具
+
+工具在 DubheHub 控制面（能力集市）注册元数据，scope 与风险级来自注册表：
+
+| 工具 | 参数 | required_scopes | 风险级 | 实现 |
 |---|---|---|---|---|
 | `queryWeather` | city | `weather:*:read` | L1 | wttr.in 实时天气（RestTemplate） |
-| `get_right_list` | userId | `rights:{owner}:read` | L1 | 用户权益列表（Mock 数据，structuredContent 返回） |
-| `valid_right` | rightId | `rights:{owner}:write` | L1 | 权益核验（幂等） |
-| `appoint_service` | req{userName,rightId,mobile,appointDatetime} | `rights:*:write` | **L2** | 预约下单（高危写：控制面在线裁决兜底资源粒度） |
+| `get_right_list` | userId | `rights:{owner}:read` | L1 | 用户权益列表（Mock，structuredContent） |
+| `valid_right` | rightId | `rights:{owner}:write` | L1 | 权益核验（幂等 Mock） |
+| `appoint_service` | req{userName,rightId,mobile,appointDatetime} | `rights:*:write` | **L2** | 预约下单（高危写：网关在线裁决，资源粒度兜底） |
 | `get_nearby_stores` | location | `store:*:read` | L1 | 附近门店（Mock） |
-| `search_knowledge_base` | query, topK?, docGroup? | `kb:*:read` | L1 | **RAG 双路召回 + RRF 融合**（本文档主角） |
+| `search_knowledge_base` | query, topK?, docGroup? | `kb:*:read` | L1 | **转发 HolaRAG**（双路召回 + RRF 融合） |
 
-## 3. 核心特性：事件驱动 RAG 全链路
+工具注解声明行为语义供风险预判（如检索工具 `readOnlyHint` + `idempotentHint`），工具描述内嵌「何时调用 / 何时不调用」边界（如知识库检索仅服务健康科普场景，超出范围不调用、不编造医学内容）。
 
-### 3.1 权威源设计 ——「先落库、后判型、再发事件」
+## 4. 知识库检索：与 HolaRAG 的协同
 
-- `kb_doc` 表（doc_id UUID / doc_group 六分组 / content 分块 500 字 / chunk_id / **整篇 content_md5** / 软删）；
-- `KbDocService` 是**唯一写入口**：业务层无权指定事件类型——按「存在性 + MD5 变化」自动判定 ADD/UPDATE，从机制上杜绝「内容没变也广播重建」与「多入口直写索引漂移」；
-- 差异化事务：ADD 发 MQ 失败**回滚落库**（严格一致可安全重传）；UPDATE 失败不回滚（告警 + 定时重建收敛）。
+`search_knowledge_base` 是纯转发封装：参数校验 → 引擎检索 → 面向模型渲染，三步而已。
 
-### 3.2 双索引同步 —— 稠密 + 稀疏一套事件两路写
+### 4.1 调用契约
 
-ADD 事件 → BM25 **先写**（关键词路即刻可检索）→ DashScope 逐块向量化 → Qdrant 批量 upsert；
-UPDATE = 删双索引重写；DELETE = filter 删点 + BM25 移除（秒级不可检索）。
-point id `docId_chunkIdx` 与权威源行、BM25 key **三方严格对齐**（分块器落库/消费端共用 → 重放天然幂等）。
+```
+search_knowledge_base(query, topK?, docGroup?)
+  │ 规范化：空查询直接拒绝；topK 夹取 [1,5]，默认 3
+  ▼
+POST {rag-engine.base-url}/api/v1/retrieve          （connect 1s / read 1.5s）
+  X-App-Id: mcp-servers          ← 调用方标识，入引擎检索审计
+  X-User-Id / X-User-Scopes      ← 网关注入身份，原样透传
+  {"query": "...", "topK": 3, "bizDomain": "cardio_health"?}
+  ▼
+HolaRAG：身份 → 可见域 → Qdrant + ES BM25 双路并行召回（过滤条件同构）
+  → RRF 融合 → MySQL 回表校验 → 审计
+  ▼
+渲染：每条分片带 chunkId / 分数 / 章节路径 / 来源 docId；降级时明示实际通路
+```
 
-### 3.3 自研进程内 BM25（约 300 行纯 JDK，零 ES 部署成本）
+- **docGroup 只能收窄**：`bizDomain` 与引擎按身份算出的可见域**求交集**，不能扩大；请求不可见域时引擎返回 400（明确报参数非法，而非静默空集）；
+- **超时预算对齐**：读超时（1.5s）大于引擎全链路预算（默认 800ms），保证能收到引擎「部分结果 + degraded」的响应，而不是本地超时断链。
 
-- **中英混合分词**：中文 bigram 滑窗（无词典依赖）+ 英文数字词元小写归一；
-- 标准 BM25（k1=1.2/b=0.75，文档长度归一化）；**分组过滤但 IDF 全库统计**（子集区分度不稀释）；
-- 多源构建兜底：MySQL 权威源 → Qdrant scroll 回退 → 均失败仅告警不阻断启动，支持手动 rebuild。
+### 4.2 错误与降级语义（不编造原则）
 
-### 3.4 多路召回 + RRF 融合（检索质量与容错兼得）
+| 场景 | 行为 |
+|---|---|
+| 引擎返回 401 / 403 / 429 | 映射为可读原因（身份未通过 / 无权访问 / 请求过频）返回给模型 |
+| 引擎不可用 / 超时 | 明确返回「检索失败」，**绝不本地伪造检索结果** |
+| 引擎单路降级 | 结果文本明示「本次检索降级，实际通路 = {mode}」 |
+| 两路皆降级 | 引擎返回空集 + `mode=NONE`，工具如实透出 |
 
-双路独立 try/catch，任一路故障**自动降级单路且输出明示**；`score(d)=Σ1/(60+rank)` 双路命中天然领先；每条结果标注 RRF 得分/两路分/命中来源/分组/文档来源（可解释）；topK 边界防御 + docGroup 白名单 + 空查询拦截。
+文档 ingestion 与知识库管理面（上传 / 列表 / 详情 / 编辑 / 软删 / 恢复 / 重建索引）全部在 HolaRAG 侧：
+`POST /api/v1/documents` 与 `/api/v1/admin/documents/*`（详见 HolaRAG README §2.10）。
 
-### 3.5 数据一致性四层防线
+## 5. 安全设计
 
-① 单入口写源 → ② msg_id 幂等去重 + **消息 MD5 与权威源实时比对（防乱序旧消息覆盖）** → ③ 失败不 ack → 30s 重投 → 3 次死信告警 → ④ **每日 BM25 / 每周 Qdrant（开关）定时全量重建**。
-核心哲学：**索引只是可再生的加速结构**，任何偏差最终被权威源修正——「最终必然一致」。
+- **来源校验 fail-safe**：`mcp.gateway-auth.enabled=true` 且 token 未配置 → 拒绝全部调用（防误配裸奔）；凭证与网关控制面托管同源，生产经 Nacos 配置注入；
+- **纵深防御**：绕过网关直连 `:8090/gateway/mcp`（无 X-MCP-Token）→ 401；标准 `/mcp` 不注册网关路由；`/gateway/mcp` 仅内网网段可达；
+- **防自证身份**：userId 不出现在任何工具签名；身份只来自网关注入头（网关覆盖同名外部头，伪造无效）；
+- **错误不泄露**：`-32600 / -32601 / -32602 / -32603` 标准错误码映射；message 只含公开说明，零堆栈、零内部类名；HTTP 401 响应体不含任何细节；
+- **无凭证明文**：本服务不缓存、不记录任何令牌明文（凭证即焚由网关 log 阶段完成）。
 
-### 3.6 网关直连分发器（unify-gateway 交付）
+## 6. 技术栈与工程结构
 
-- `GatewayToolDispatcher`：启动扫描容器 `@McpTool` 注解方法建注册表（name 属性优先），Jackson 按参数名绑定，`String`/`CallToolResult` 双返回归一化（content + structuredContent 标准字段）——**新增工具零样板自动生效**；
-- `GatewayMcpController`：X-MCP-Token 来源校验 + JSON-RPC 校验 + 错误映射（401 / -32601 / -32602 / -32603，message 零堆栈泄露）；
-- 41/41 单测全绿（纯 Mock）。
-
-## 4. 工程细节（踩坑沉淀）
-
-| 问题 | 方案 | 位置 |
-|---|---|---|
-| Nacos Client STARTING 时序 BUG / port=0 注册 | 关闭自动注册，就绪后延迟 2s 固定端口手动注册 | `NacosDelayedRegister` |
-| 长中文上传 413（解析期异常早于 handler） | 三级限额 + `@RestControllerAdvice` 全局捕获 | `application.yml` + `GlobalUploadExceptionHandler` |
-| Qdrant SDK 版本耦合 | 全 REST 直连（建集合/upsert/filter 删/filtered 检索/scroll 分页） | `QdrantRestDocManager` |
-| 网页正文噪声 | jsoup 剔除 script/nav/footer 等，仅提取正文标签 | `WebCrawlManager` |
-| RocketMQ 消费样板 | 模板方法基类：拉取/幂等/重试/死信/生命周期全封装，子类 5 方法 | `BaseConsumer` |
-
-## 5. 技术栈与结构
-
-Java 17 · Spring Boot 3.3.4 · Spring AI 1.1.0-M3（MCP Streamable HTTP）· Nacos（注册发现，服务名 `mcp-tool-server`）· RocketMQ 5.2.2（SimpleConsumer 拉模式）· Qdrant REST · DashScope text-embedding-v3（1024 维）· langchain4j（解析/分片）· jsoup · actuator（/actuator/health 探活）
+Java 17 · Spring Boot 3.3.4 · Spring AI 1.1.0-M3（`spring-ai-starter-mcp-server-webmvc`，Streamable HTTP）· Spring Cloud Alibaba Nacos（注册 + 配置）· actuator · Jackson · fastjson2 · Lombok
 
 ```text
 src/main/java/com/jizuz/mcpserver
-├── tools/            # ★ @McpTool 工具层：RagTool/WeatherTool/RightTool/LocationMapTool
-│                     #   + GatewayToolDispatcher（网关直连分发注册表）
-├── web/              # KbDocAdminController（/rag/admin/doc/* 9 组管理接口）
-│                     # + GatewayMcpController（/gateway/mcp 网关端点）+ 全局上传异常
-├── manager/          # KbDocService(权威源唯一写入口)·ChunkSplitter(确定性分块)
-│                     # LocalBm25Manager(自研BM25)·QdrantRestDocManager·KbRebuildTask(定时重建)
-├── mq/               # BaseConsumer(消费模板)·RagDocChangeConsumer(幂等+MD5防乱序)
-├── config/           # EmbeddingConfig·NacosDelayedRegister·RestTemplateConfig
-└── dao/ models/      # kb_doc 表访问与实体
+├── tools/        # @McpTool 工具层：RagTool / WeatherTool / RightTool / LocationMapTool
+│                 #   + GatewayToolDispatcher（网关直连分发注册表）
+├── web/          # GatewayMcpController（/gateway/mcp 网关端点）
+│                 #   + GatewayIdentityFilter / GatewayIdentity / GatewayIdentityContext（身份采集与透传）
+├── client/       # RagEngineClient（HolaRAG HTTP 客户端，透传身份头）+ 请求 / 响应模型 + 异常
+├── config/       # RagEngineProperties（引擎地址 / 超时）· NacosDelayedRegister · RestTemplateConfig
+└── models/       # AppointReq 等工具参数模型
 ```
 
-## 6. 快速开始
+测试（纯 Mock，无外部依赖）：`GatewayToolDispatcherTest`（注册表扫描 / 参数绑定 / 返回归一化 / 异常语义）、
+`GatewayMcpControllerTest`（凭证 fail-safe / 报文校验 / 错误码映射 / 零堆栈泄露）、
+`RagToolTest`（参数规范化 / 收窄透传 / 降级透出 / 不编造断言）。
+
+## 7. 快速开始
 
 ```bash
-# 依赖：MySQL(chatte 库) · RocketMQ :8081 · Qdrant :6333 · Nacos :8848 · DashScope Key
-# （任一依赖不可用均不阻断启动，检索自动降级）
+# 依赖：Nacos :8848（注册 + 配置）
+#       HolaRAG 引擎（检索工具需要；不可用时仅检索工具明确报错，服务正常启动）
+#       —— 无 MySQL / RocketMQ / Qdrant / ES 等任何数据依赖
 
-# 网关直连端点凭证（与 DubheHub 控制面凭证托管同值）
-export MCP_GATEWAY_TOKEN=<强随机>
+# 关键配置（application.yml 或 Nacos：mcp-tool-server.yml）
+#   rag-engine.base-url          # HolaRAG 地址（默认 http://127.0.0.1:8080）
+#   rag-engine.*-timeout-millis  # 超时（connect 1000 / read 1500）
+#   mcp.gateway-auth.enabled     # true 且 token 为空 → fail-safe 全拒
+#   mcp.gateway-auth.token       # 与 DubheHub 控制面凭证托管同源
 
-mvn spring-boot:run    # :8090；/mcp 标准 MCP · /gateway/mcp 网关直连 · /actuator/health 探活
-mvn test               # 41/41 全绿
+mvn spring-boot:run   # :8090；/mcp 标准 · /gateway/mcp 网关直连 · /actuator/health 探活
+mvn test              # 32/32 全绿（纯 Mock）
 ```
 
-文档 ingestion：`POST /rag/admin/doc/upload|crawl|add`（PDF/MD/TXT/网页/粘贴，六分组必选）→ 秒级可检索。
+## 8. 相关项目与文档
+
+| 项目 | 说明 |
+|---|---|
+| DubheHub | 统一网关（APISIX + 控制面）：验签 / L1-L2 行级权限 / 限流熔断 / 凭证托管即焚 / 审计 |
+| YiBot | LangGraph 多 Agent 医疗问诊平台（工具调用方）；网关对接全景见其 `docs/网关对接改造.md` |
+| HolaRAG | RAG 引擎：权限模型 §7.1 / 检索链路 §2.4 / 知识库管理面 §2.10 |
+| Chatte | React 19 前端（独立仓库） |
+
+本仓库设计文档：[`design/RAG引擎接入改造.md`](design/RAG引擎接入改造.md)（RAG 能力迁出与薄层化的完整方案与职责边界）。

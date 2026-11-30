@@ -72,7 +72,7 @@ mcp-servers 当前的 RAG 部分是一套**与 HolaRAG 高度重复、但能力�
 | 索引重建 | `manager/KbRebuildTask.java` | HolaRAG `reconcile_report` / `rebuild_task`（V1.2 运维能力） |
 | 事件模型与消费 | `models/mq/*`、`mq/consumer/*`、`mq/producer/DocVectorProducer.java` | `TxMessagePayload`、`DocumentChangeConsumer`、`DocumentIndexConsumer` |
 | 业务域枚举 | `models/enums/DocGroupEnum.java` | HolaRAG `biz_domain` 数据驱动（不再硬编码词表） |
-| 知识库管理后台 | `web/KbDocAdminController.java` | `POST /api/v1/documents`、`GET /api/v1/documents/{docId}` |
+| 知识库管理后台 | `web/KbDocAdminController.java` | `POST /api/v1/documents`、`GET /api/v1/documents/{docId}`；**管理面（列表/详情/编辑/软删/恢复/重建索引）补齐于 HolaRAG `/api/v1/admin/documents/*`**（OpenSpec 变更 `add-document-admin-api`） |
 
 ### 2.2 mcp-servers 保留的能力
 
