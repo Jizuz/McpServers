@@ -392,3 +392,21 @@ mcp-servers 的 `kb_doc`（库 `chatte`）→ HolaRAG 的 `doc_info`（库 `hola
 | 写操作 | `{docId, status, version}`（202） |
 | 错误 | `{code, message}`（401 身份缺失 / 403 越权 / 404 不存在或不可见 / 409 状态冲突 / 400 参数非法） |
 | 可见范围上下文 | `{tenantId, bizDomains, aclGroups, permissionTags}` |
+
+---
+
+## 九、检索链路联调结论（2026-12-04）
+
+引擎侧联调时抓到三层**静默失效**，均已修复（HolaRAG 变更 `fix-invisible-uploaded-documents`）：
+
+| 层 | 现象 | 根因 | 处置 |
+|---|---|---|---|
+| ES 索引 | 上传成功、索引有分片、接口 200、模式 `KEYWORD_ONLY`，但**一条召不回** | 过滤字段被建成 `text`，过滤条件分词后不匹配；`ensureIndex()` 从不校验 mapping | 启动时校验 mapping，不符即重建并从权威源回填 |
+| 写入闸门 | 指定他人授权组也能上传成功 | 闸门只校验业务域，不校验授权组归属 | 指定组须属调用方可见组，否则 403 |
+| 权限标签 | 分片对所有人不可见 | 标签允许为空；空标签集与任何可见标签集都无交集（OR 语义） | 未指定标签时按授权组标签兜底 |
+
+另修：**检索审计从未真正落库**（写入时 `tenant_id` 恒为 null，被非空约束拒绝）。
+
+> **对 mcp-servers 侧的影响**：`rag-engine.base-url` 必须指向引擎**实际监听端口**
+> （本地是 `RAG_ENGINE_BASE_URL`；网关 R26 的上游是 `host.docker.internal:18077`）。
+> 身份头透传（`X-User-Id` / `X-User-Scopes`）已落地，检索命中与审计留痕已在引擎侧验证。
