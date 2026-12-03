@@ -353,6 +353,7 @@ mcp-servers 的 `kb_doc`（库 `chatte`）→ HolaRAG 的 `doc_info`（库 `hola
 
 | 旧（mcp-servers） | 新（HolaRAG，经网关） | 变化 |
 |---|---|---|
+| （无，前端自带硬编码词表） | GET `/rag/api/v1/admin/acl-context` | 返回调用方可见的业务域 / 授权组 / 租户 / 权限标签；**下拉以引擎为准**（引擎 `biz_domain` 数据驱动，本地词表对不上：选出的域可能不可见 → 上传 403；编辑时还会把业务域悄悄改掉） |
 | GET `/rag/admin/doc/page` | GET `/rag/api/v1/admin/documents/page` | 参数 `docGroup`→`bizDomain`、`pageSize`→`size`；新增 `keyword`（标题关键字）、`status`（字符串状态） |
 | GET `/rag/admin/doc/detail?docId=` | GET `/rag/api/v1/admin/documents/{docId}` | 查询参数 → 路径参数 |
 | POST `/rag/admin/doc/upload`（multipart） | POST `/rag/api/v1/documents`（multipart） | 表单字段 `docGroup`→**必填** `bizDomain`；新增**必填** `aclGroups`；**标题由文件名推导**（引擎不接受标题字段） |
@@ -375,7 +376,14 @@ mcp-servers 的 `kb_doc`（库 `chatte`）→ HolaRAG 的 `doc_info`（库 `hola
 分片必须带 `acl_group`，否则引擎入库时拒绝该分片——表现为「上传成功但搜不到」。
 因此前端上传弹窗把授权组设为必填，默认值取环境变量 `VITE_RAG_DEFAULT_ACL_GROUP`。
 
-### 8.5 返回结构（前端解析依据）
+### 8.5 前端两处「静默」坑（端到端复现）
+
+| 坑 | 现象 | 处理 |
+|---|---|---|
+| 续期请求自身再触发续期 | promise 互等，页面永远停在「加载中」 | 登录 / 续期 / 登出不走 authFetch（它们不需要 access 令牌） |
+| 会话未就绪即取数 | access 只驻内存，刷新后取数必然 401，还可能把一次性 refresh 令牌用废 | 管理页等「会话就绪」后再取数 |
+
+### 8.6 返回结构（前端解析依据）
 
 | 接口 | 返回 |
 |---|---|
@@ -383,3 +391,4 @@ mcp-servers 的 `kb_doc`（库 `chatte`）→ HolaRAG 的 `doc_info`（库 `hola
 | 详情 | `{docId, title, docType, bizDomain, ownerDept, permissionTags, aclGroups, status, statusReason, version, contentHash, chunkCount, createdAt, updatedAt}` |
 | 写操作 | `{docId, status, version}`（202） |
 | 错误 | `{code, message}`（401 身份缺失 / 403 越权 / 404 不存在或不可见 / 409 状态冲突 / 400 参数非法） |
+| 可见范围上下文 | `{tenantId, bizDomains, aclGroups, permissionTags}` |
