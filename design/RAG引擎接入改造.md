@@ -18,6 +18,7 @@
 | §4.4 依赖清理（移除 langchain4j×4 / rocketmq / jsoup / jdbc+mysql） | ✅ 已完成 |
 | §4.5 配置清理 + `rag-engine.*` | ✅ 已完成 |
 | §5 HolaRAG 侧 `bizDomain` 收窄参数 | ✅ 已完成（`POST /api/v1/retrieve` 支持 `{query, topK, bizDomain?}`；不在可见域内返回 400） |
+| §8 前端（chatte）改造映射 | ✅ 已完成（chatte 仓库：`src/config/index.ts`、`src/api/knowledge.ts`、`src/types.ts`、`src/components/UploadDocModal.tsx`、`src/pages/AdminDocListPage.tsx`；类型检查与构建通过） |
 | §6 数据迁移与切流 | ⏳ 未开始（需 HolaRAG 侧部署就绪 + 存量 `kb_doc` 迁移） |
 | §7 风险处置 | ⏳ 随切流推进 |
 
@@ -329,3 +330,56 @@ mcp-servers 的 `kb_doc`（库 `chatte`）→ HolaRAG 的 `doc_info`（库 `hola
 - 检索结果缓存（§7.4）与**权限维度缓存键**未做；
 - Cross-Encoder 重排（V1.1）未接；
 - HolaRAG 侧向量写入需先部署百炼与 Qdrant，否则检索持续降级为关键词通路。
+
+---
+
+## 八、前端（chatte）改造映射
+
+> 前端（chatte）原先直连 mcp-servers 的 `/rag/admin/doc/*`（随 RAG 代码一并删除）。
+> 管理面现在由 **HolaRAG** 承接，且**一律经 DubheHub 网关进入**（生产路由 R26：`/rag/api/*` → 引擎 `/api/*`）。
+> 本节给出旧接口到新接口的逐项对应，供前端改造与验收使用。
+
+### 8.1 基址与鉴权
+
+| 项 | 旧 | 新 |
+|---|---|---|
+| 基址 | `RAG_API_BASE_URL`（直连 mcp-servers `:8090`） | `<网关>/rag/api`（开发环境经 Vite 代理 `/rag` 指向网关） |
+| 鉴权 | **管理接口完全无鉴权** | **必须携带用户令牌**（`Authorization: Bearer`）：网关验签后注入身份头与共享凭证；缺身份 401，写操作缺 `kb:{业务域}:write` 授权 403 |
+
+> 前端调用形态 = 用户令牌 + 网关基址 + `/rag/api/**` 路径；
+> 网关侧路由写法与踩坑见 DubheHub `deploy/register_prod_routes.sh`（R26）。
+
+### 8.2 端点映射
+
+| 旧（mcp-servers） | 新（HolaRAG，经网关） | 变化 |
+|---|---|---|
+| GET `/rag/admin/doc/page` | GET `/rag/api/v1/admin/documents/page` | 参数 `docGroup`→`bizDomain`、`pageSize`→`size`；新增 `keyword`（标题关键字）、`status`（字符串状态） |
+| GET `/rag/admin/doc/detail?docId=` | GET `/rag/api/v1/admin/documents/{docId}` | 查询参数 → 路径参数 |
+| POST `/rag/admin/doc/upload`（multipart） | POST `/rag/api/v1/documents`（multipart） | 表单字段 `docGroup`→**必填** `bizDomain`；新增**必填** `aclGroups`；**标题由文件名推导**（引擎不接受标题字段） |
+| POST `/rag/admin/doc/crawl`（表单） | POST `/rag/api/v1/documents/crawl`（JSON） | 体 `{url, bizDomain, title?, ownerDept?, permissionTags?, aclGroups?}` |
+| POST `/rag/admin/doc/add` | POST `/rag/api/v1/documents/text`（JSON） | 体 `{title, content, bizDomain, ownerDept?, permissionTags?, aclGroups?}`（粘贴文本入库） |
+| POST `/rag/admin/doc/update`（表单） | PUT `/rag/api/v1/admin/documents/{docId}`（JSON） | 体 `{title, bizDomain, ownerDept?, permissionTags?, aclGroups?}`；**只改元数据，不改正文** |
+| POST `/rag/admin/doc/delete` | DELETE `/rag/api/v1/admin/documents/{docId}` | 方法与路径都变 |
+| POST `/rag/admin/doc/restore` | POST `/rag/api/v1/admin/documents/{docId}/restore` | 查询参数 → 路径参数 |
+| POST `/rag/admin/doc/rebuild-bm25`（全量） | POST `/rag/api/v1/admin/documents/{docId}/reindex` | **粒度由全量改为单文档** |
+
+### 8.3 三处破坏性变更（不同步改就直接失败）
+
+1. **鉴权**：旧接口无鉴权，新接口必须带用户令牌（见 8.1）；
+2. **请求形状**：表单参数 → JSON 体；查询参数 → 路径参数；
+3. **语义**：状态由 `0/1` 改为 `PENDING / PARSING / ACTIVE / DELETED / PARSE_FAILED`；
+   **详情不再返回正文**，编辑也不改正文（正文变更需重新上传）。
+
+### 8.4 授权组是硬要求
+
+分片必须带 `acl_group`，否则引擎入库时拒绝该分片——表现为「上传成功但搜不到」。
+因此前端上传弹窗把授权组设为必填，默认值取环境变量 `VITE_RAG_DEFAULT_ACL_GROUP`。
+
+### 8.5 返回结构（前端解析依据）
+
+| 接口 | 返回 |
+|---|---|
+| 列表 | `{total, page, size, items: [{docId, title, docType, bizDomain, ownerDept, permissionTags, aclGroups, status, statusReason, version, chunkCount, createdAt, updatedAt}]}` |
+| 详情 | `{docId, title, docType, bizDomain, ownerDept, permissionTags, aclGroups, status, statusReason, version, contentHash, chunkCount, createdAt, updatedAt}` |
+| 写操作 | `{docId, status, version}`（202） |
+| 错误 | `{code, message}`（401 身份缺失 / 403 越权 / 404 不存在或不可见 / 409 状态冲突 / 400 参数非法） |
