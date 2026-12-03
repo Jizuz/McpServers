@@ -4,6 +4,7 @@ import com.jizuz.mcpserver.client.RagEngineClient;
 import com.jizuz.mcpserver.client.RagEngineException;
 import com.jizuz.mcpserver.client.RagRetrieveRequest;
 import com.jizuz.mcpserver.client.RagRetrieveResponse;
+import io.modelcontextprotocol.spec.McpSchema;
 import lombok.extern.slf4j.Slf4j;
 import org.springaicommunity.mcp.annotation.McpTool;
 import org.springaicommunity.mcp.annotation.McpToolParam;
@@ -17,6 +18,11 @@ import java.util.List;
  * <p>自 RAG 引擎接入改造起，本工具<b>不再持有任何 RAG 业务逻辑</b>：
  * 索引、解析、分块、双路召回、RRF 融合、权限判定、审计全部在 RAG 引擎（HolaRAG）侧完成。
  * 本类只做三件事：参数校验 → 转发检索 → 把结果渲染成给模型看的文本。
+ *
+ * <p><b>失败语义</b>（spec: tool-failure-semantics）：query 空白 = 参数语义错误 →
+ * 抛 {@link IllegalArgumentException}（Dispatcher 转译 -32602，调用方错误归调用方错误码）；
+ * RAG 引擎故障 → 返回 {@code CallToolResult(isError=true)} 统一降级文案（不编造结果）；
+ * 其他异常不上吞，上抛走内部错误档。成功路径（含引擎降级通路标注）返回 String 文本。
  *
  * <p><b>不解析权限</b>：用户身份由网关注入并由本服务原样透传给 RAG 引擎，
  * 数据可见范围由 RAG 引擎按 §7.1 权限模型计算（README §7.1.1）。
@@ -45,13 +51,15 @@ public class RagTool {
                     idempotentHint = true
             )
     )
-    public String searchKnowledgeBase(
+    @GatewayTool(category = ToolCategories.HEALTH)
+    public Object searchKnowledgeBase(
             @McpToolParam(description = "用户健康科普问题（如症状、疾病、饮食调理等），用于向量+关键词双路检索知识库") String query,
             @McpToolParam(description = "返回TopK文档片段，默认3，最大5", required = false) Integer topK,
             @McpToolParam(description = "文档分组过滤（可选，不传则检索全部分组）：cardio_health=心血管、resp_health=呼吸、ped_health=儿童健康、endo_health=内分泌、women_health=女性健康、common_living=通用居家健康", required = false) String docGroup
     ) {
         if (query == null || query.isBlank()) {
-            return "检索失败：查询内容不能为空";
+            // 参数语义错误 → 抛出由 Dispatcher 转译 -32602（调用方错误归调用方错误码）
+            throw new IllegalArgumentException("查询内容不能为空");
         }
         if (topK == null || topK < 1) {
             topK = 3;
@@ -66,14 +74,24 @@ public class RagTool {
         try {
             response = ragEngineClient.retrieve(new RagRetrieveRequest(query, topK, domain));
         } catch (RagEngineException e) {
-            // 引擎不可用 / 身份被拒 / 限流：明确报错，**不编造结果**
+            // 引擎不可用 / 身份被拒 / 限流：isError=true 降级文案，**不编造结果**（身份失败类见下注）
             log.error("RagTool 检索失败, query: {}", query, e);
-            return "检索失败：" + e.getMessage();
-        } catch (RuntimeException e) {
-            log.error("RagTool 检索异常, query: {}", query, e);
-            return "检索失败：RAG 引擎调用异常";
+            return unavailable(e.getMessage());
         }
+        // 其他 RuntimeException 不吞：上抛走 Dispatcher 内部错误档（error 日志全量堆栈）
         return render(response, domain);
+    }
+
+    /**
+     * 统一降级文案（spec: tool-failure-semantics 输出定义）：
+     * 「{工具中文名}暂不可用（{原因摘要}）。请如实告知用户当前无法提供该能力，建议稍后重试；不要编造结果。」
+     */
+    private static McpSchema.CallToolResult unavailable(String reason) {
+        return McpSchema.CallToolResult.builder()
+                .isError(true)
+                .addTextContent("健康科普知识库检索暂不可用（" + reason + "）。"
+                        + "请如实告知用户当前无法提供该能力，建议稍后重试；不要编造结果。")
+                .build();
     }
 
     /**

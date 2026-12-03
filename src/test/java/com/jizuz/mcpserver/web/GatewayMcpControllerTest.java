@@ -1,6 +1,8 @@
 package com.jizuz.mcpserver.web;
 
+import com.jizuz.mcpserver.tools.GatewayTool;
 import com.jizuz.mcpserver.tools.GatewayToolDispatcher;
+import com.jizuz.mcpserver.tools.ToolCategories;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +17,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -28,11 +31,13 @@ class GatewayMcpControllerTest {
     static class EchoToolBean {
 
         @McpTool(name = "echo")
+        @GatewayTool(category = ToolCategories.HEALTH)
         public String echo(@McpToolParam String text) {
             return "echo:" + text;
         }
 
         @McpTool(name = "crash")
+        @GatewayTool(category = ToolCategories.HEALTH)
         public String crash(@McpToolParam String x) {
             throw new IllegalStateException("内部堆栈细节不应外泄");
         }
@@ -44,7 +49,7 @@ class GatewayMcpControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new GatewayMcpController(List.of(new EchoToolBean()), true, AUTH_TOKEN);
+        controller = new GatewayMcpController(List.of(new EchoToolBean()), true, AUTH_TOKEN, null);
     }
 
     private static Map<String, Object> body(String method, Object id, Map<String, Object> params) {
@@ -94,7 +99,7 @@ class GatewayMcpControllerTest {
     @Test
     void enabledWithBlankConfigToken_failSafeRejectAll() {
         // enabled=true 且配置 token 为空 → 拒绝所有调用（fail-safe，防误配裸奔）
-        GatewayMcpController failSafe = new GatewayMcpController(List.of(new EchoToolBean()), true, "");
+        GatewayMcpController failSafe = new GatewayMcpController(List.of(new EchoToolBean()), true, "", null);
         assertEquals(401, failSafe.invoke("", body("echo", 1, Map.of("text", "x"))).getStatusCode().value());
         assertEquals(401, failSafe.invoke(null, body("echo", 1, Map.of("text", "x"))).getStatusCode().value());
     }
@@ -102,7 +107,7 @@ class GatewayMcpControllerTest {
     @Test
     void disabledAuth_skipsTokenCheck() {
         // 调试模式（enabled=false）不校验来源凭证
-        GatewayMcpController debug = new GatewayMcpController(List.of(new EchoToolBean()), false, "");
+        GatewayMcpController debug = new GatewayMcpController(List.of(new EchoToolBean()), false, "", null);
         ResponseEntity<Map<String, Object>> resp = debug.invoke(null, body("echo", 1, Map.of("text", "x")));
         assertEquals(200, resp.getStatusCode().value());
     }
@@ -157,15 +162,20 @@ class GatewayMcpControllerTest {
     }
 
     @Test
-    void toolInternalError_error32603_withoutStackLeak() {
+    void toolInternalError_resultIsError_notRpc32603() {
+        // 失败语义迁移（spec: tool-failure-semantics）：工具执行异常 → result.isError=true
+        //（不再 -32603，与标准端点框架行为对齐）；降级文案不泄露内部异常细节
         ResponseEntity<Map<String, Object>> resp =
                 controller.invoke(AUTH_TOKEN, body("crash", 9, Map.of("x", "1")));
         assertEquals(200, resp.getStatusCode().value());
         Map<String, Object> rb = resp.getBody();
-        assertEquals(-32603, errorcode(rb));
-        Object message = ((Map<?, ?>) rb.get("error")).get("message");
-        assertNotNull(message);
-        assertFalse(message.toString().contains("内部堆栈细节"), "错误 message 不得泄露内部异常细节");
+        assertNotNull(rb);
+        assertNotNull(rb.get("result"), "应返回 result 字段（isError 形态）");
+        McpSchema.CallToolResult r = (McpSchema.CallToolResult) rb.get("result");
+        assertTrue(Boolean.TRUE.equals(r.isError()), "result.isError 应为 true");
+        assertFalse(r.content().isEmpty(), "应携带降级文案");
+        String text = ((McpSchema.TextContent) r.content().get(0)).text();
+        assertFalse(text.contains("内部堆栈细节"), "降级文案不得泄露内部异常细节");
     }
 
     // ---- 细节 ----
@@ -197,5 +207,35 @@ class GatewayMcpControllerTest {
         assertTrue(result instanceof McpSchema.CallToolResult, "result 应为标准 CallToolResult");
         McpSchema.CallToolResult r = (McpSchema.CallToolResult) result;
         assertEquals("echo:x", ((McpSchema.TextContent) r.content().get(0)).text());
+    }
+
+    // ---- GET /gateway/tools 目录端点（spec: tool-governance-metadata，鉴权与 invoke 同源）----
+
+    @Test
+    void catalog_missingToken_401() {
+        ResponseEntity<List<Map<String, Object>>> resp = controller.catalog(null);
+        assertEquals(401, resp.getStatusCode().value());
+        assertNull(resp.getBody(), "401 应为空体");
+    }
+
+    @Test
+    void catalog_wrongToken_401() {
+        ResponseEntity<List<Map<String, Object>>> resp = controller.catalog("bad-token");
+        assertEquals(401, resp.getStatusCode().value());
+    }
+
+    @Test
+    void catalog_validToken_returnsDirectorySnapshot() {
+        ResponseEntity<List<Map<String, Object>>> resp = controller.catalog(AUTH_TOKEN);
+        assertEquals(200, resp.getStatusCode().value());
+        List<Map<String, Object>> catalog = resp.getBody();
+        assertNotNull(catalog);
+        assertEquals(2, catalog.size(), "EchoToolBean 注册的两个工具");
+        Map<String, Object> entry = catalog.get(0);
+        for (String field : List.of("name", "category", "version", "state",
+                "description", "readOnly", "params")) {
+            assertTrue(entry.containsKey(field), "目录条目应含字段: " + field);
+        }
+        assertEquals("health", entry.get("category"), "治理元数据应出现在目录中");
     }
 }

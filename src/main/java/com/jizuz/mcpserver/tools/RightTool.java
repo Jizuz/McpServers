@@ -14,7 +14,15 @@ public class RightTool {
 
     public record UserRightDTO(Long userId, String rightName, Long rightId, String expireDate) {}
 
-    @McpTool(name = "get_right_list")
+    @McpTool(
+            name = "get_right_list",
+            annotations = @McpTool.McpAnnotations(
+                    readOnlyHint = true,
+                    destructiveHint = false,
+                    idempotentHint = true
+            )
+    )
+    @GatewayTool(category = ToolCategories.MEMBER)
     public McpSchema.CallToolResult getRightList(@McpToolParam Long userId) {
         log.info("RightTool getRightList start, userId: {}", userId);
         UserRightDTO dto1 = new UserRightDTO(10001002001L, "洁牙一次卡", 1000001001L, "2026-09-08");
@@ -26,7 +34,15 @@ public class RightTool {
                 .build();
     }
 
-    @McpTool(name = "valid_right")
+    @McpTool(
+            name = "valid_right",
+            annotations = @McpTool.McpAnnotations(
+                    readOnlyHint = true,
+                    destructiveHint = false,
+                    idempotentHint = true
+            )
+    )
+    @GatewayTool(category = ToolCategories.MEMBER)
     public McpSchema.CallToolResult validRight(@McpToolParam Long rightId) {
         log.info("RightTool validRight start, rightId: {}", rightId);
         // 假设有库存校验逻辑
@@ -37,7 +53,15 @@ public class RightTool {
                 .build();
     }
 
-    @McpTool(name = "appoint_service")
+    @McpTool(
+            name = "appoint_service",
+            annotations = @McpTool.McpAnnotations(
+                    readOnlyHint = false,
+                    destructiveHint = true,
+                    idempotentHint = false
+            )
+    )
+    @GatewayTool(category = ToolCategories.MEMBER)
     public McpSchema.CallToolResult appoint(@McpToolParam AppointReq req) {
         log.info("RightTool appoint start, req: {}", req);
         return McpSchema.CallToolResult

@@ -47,19 +47,21 @@ mcp:
     enabled: true
     token: edc486ff80e2e85fabead22d4db48914
 
-# 健康探活：APISIX upstream checks 主动检查端点
+# 健康探活 + 指标暴露（APISIX upstream checks 主动检查端点；mcp.tool.call 指标查询端点——spec: tool-observability）
 management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,metrics
 
 # 打开自动配置报告，排查404时开启
 debug: true
 
-# 天气API配置
+# 天气API配置（超时预算钳制：connect/read 可配置、环境变量可覆盖；替换无超时「无限挂起」——spec: tool-failure-semantics）
 weather:
   api-url: https://wttr.in/%s?format=j1&lang=zh
+  connect-timeout-millis: ${WEATHER_CONNECT_TIMEOUT_MILLIS:1000}
+  read-timeout-millis: ${WEATHER_READ_TIMEOUT_MILLIS:3000}
 
 # ---- RAG 引擎（HolaRAG）接入：检索请求全部转发给引擎，本服务不做 RAG 业务逻辑 ----
 # 身份头（X-User-Id / X-User-Scopes）由网关注入，本服务原样透传给引擎：
