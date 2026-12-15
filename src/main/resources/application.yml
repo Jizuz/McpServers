@@ -1,5 +1,5 @@
 server:
-  port: 8090
+  port: 6400
 
 spring:
   application:
@@ -67,7 +67,7 @@ weather:
 # 身份头（X-User-Id / X-User-Scopes）由网关注入，本服务原样透传给引擎：
 # 数据可见范围由引擎按 §7.1 权限模型计算，本服务不解析、不缓存、不裁剪权限。
 rag-engine:
-  base-url: ${RAG_ENGINE_BASE_URL:http://127.0.0.1:8080}
+  base-url: ${RAG_ENGINE_BASE_URL:http://127.0.0.1:6300}
   retrieve-path: ${RAG_ENGINE_RETRIEVE_PATH:/api/v1/retrieve}
   # 读超时应大于引擎的全链路预算（默认 800ms），否则引擎来不及返回「部分结果 + degraded」
   connect-timeout-millis: ${RAG_ENGINE_CONNECT_TIMEOUT:1000}

@@ -6,19 +6,27 @@
 >
 > [![Java](https://img.shields.io/badge/Java-17-orange)]() [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.4-brightgreen)]() [![Spring AI](https://img.shields.io/badge/Spring%20AI-1.1.0--M3-green)]() [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20网关直连-blue)]() [![Nacos](https://img.shields.io/badge/Nacos-注册%20%2B%20配置-yellow)]() [![RAG](https://img.shields.io/badge/检索后端-HolaRAG-ff5f00)]()
 
+<!-- platform-doc:begin -->
+> 📐 **平台定位**：平台的**工具供给层**——MCP 协议 ⇄ 业务能力的纯适配**薄层**，**无状态、无数据依赖**；6 个工具经网关收口（Scope 行级权限 + 凭证即焚），其中知识库检索纯转发 HolaRAG。
+> 🧭 **上下游**：上游 = YiBot `:6500`（agent-token + OBO 用户委托，经网关）→ **本应用** → HolaRAG `:6300`（检索转发）/ wttr.in（天气）
+> 🔌 **端口**：`:6400`（Nacos `mcp-tool-server`）｜ HolaRAG `:6300` · 网关 `:6080`
+> 📖 **平台全景**：[《万能医疗》· 平台技术架构总览](docs/万能医疗.md) ｜ 本应用：[§6 mcp-servers · 工具层](docs/万能医疗.md#sec-mcp-servers) ｜ [§2 端到端主流程](docs/万能医疗.md#sec-flows) ｜ [§9.2 权限模型](docs/万能医疗.md#sec-authz) ｜ [§13.1 端口表](docs/万能医疗.md#sec-ports)
+> 🔗 **副本说明**：本仓 `docs/万能医疗.md` 为**同步副本**（唯一真源 `/Users/jizuz/WorkSpace/AI/万能医疗.md`，由 `AI/scripts/sync_platform_doc.py` 分发）——**请勿手改**，改动请改主文档后重新同步。
+<!-- platform-doc:end -->
+
 ## 1. 系统全景：四仓库协同
 
 mcp-servers 是「多 Agent 医疗问诊平台」的工具供给层，与三个兄弟仓库协同构成完整链路：
 
 ```
-Chatte 前端 :5173（React 19，独立仓库）
+Chatte 前端 :6173（React 19，独立仓库）
   │ Bearer {用户 access}（HS256 · 网关根密钥 K · sub + scopes）
   ▼
-YiBot :8000（LangGraph 多 Agent 医疗问诊平台，Python）
+YiBot :6500（LangGraph 多 Agent 医疗问诊平台，Python）
   │ 对话 / 业务流量经网关进出；工具调用以 OBO 委托身份发网关：
   │   Authorization: Bearer {agent-token}  +  X-On-Behalf-Of: {用户 access}
   ▼
-DubheHub 统一网关 :19080 —— 唯一流量入口（APISIX 数据面 + Spring Boot 控制面）
+DubheHub 统一网关 :6080 —— 唯一流量入口（APISIX 数据面 + Spring Boot 控制面）
   │ 路由 /agent/v1/mcp/yibot-tools（mcp 模式），逐请求：
   │   ① agent-token + OBO 用户令牌验签（同根密钥 K）
   │   ② Scope 行级权限裁决（L1 本地 / L2 高危写在线裁决）
@@ -27,7 +35,7 @@ DubheHub 统一网关 :19080 —— 唯一流量入口（APISIX 数据面 + Spri
   │   ⑤ 限流 / 熔断 / 重试管控 / 审计哈希链
   │   ⑥ Nacos discovery 选实例（/actuator/health 主动探活）
   ▼
-mcp-servers :8090（本仓库 · Java 17 + Spring Boot 3 + Spring AI）
+mcp-servers :6400（本仓库 · Java 17 + Spring Boot 3 + Spring AI）
   │ POST /gateway/mcp：X-MCP-Token 校验 → method=工具名直分发 → @McpTool 执行
   │ search_knowledge_base → RagEngineClient（透传身份头 + X-App-Id，超时受控）
   ▼
@@ -138,7 +146,7 @@ DubheHub 注入 X-User-Id / X-User-Scopes（覆盖外部同名头，伪造无效
 | `get_nearby_stores` | store | 1 | STABLE |
 
 - **受控词表**：category ∈ health / weather / member / store（`ToolCategories` 常量，新增分类需评审改词表，随手拼写启动即拒）；
-- **版本规则摘要**：name = 身份，version = 该身份下的契约修订号，**只增不减、任一时刻单一活跃版本**。新增可选参数 / 文案优化 → version +1 不换名；破坏性变更（必填参数增删 / 类型语义变更）→ **换新名** version 归 1（零流量红利：直接换名删旧、零并存期、零 DEPRECATED 观察期）。状态机单向流转 BETA → STABLE → DEPRECATED → 物理删除；完整规则见 [`design/工具分类版本状态元数据改造.md`](design/工具分类版本状态元数据改造.md)；
+- **版本规则摘要**：name = 身份，version = 该身份下的契约修订号，**只增不减、任一时刻单一活跃版本**。新增可选参数 / 文案优化 → version +1 不换名；破坏性变更（必填参数增删 / 类型语义变更）→ **换新名** version 归 1（零流量红利：直接换名删旧、零并存期、零 DEPRECATED 观察期）。状态机单向流转 BETA → STABLE → DEPRECATED → 物理删除；完整规则见 [`design/工具分类版本状态元数据改造.md`](docs/工具分类版本状态元数据改造.md)；
 - **目录端点**：`GET /gateway/tools`（请求头 `X-MCP-Token`，与 `/gateway/mcp` 同源鉴权）返回治理快照（name / category / version / state / description / readOnly / params 摘要，按注册序；DEPRECATED 工具 description 前缀「[已废弃]」；**不暴露 inputSchema**——那是标准端点 `tools/list` 的职责，两端重复生成必漂移）。目录是快照非协议握手，无 `tools/list_changed` 通知。
 
 ## 4. 知识库检索：与 HolaRAG 的协同
@@ -181,7 +189,7 @@ HolaRAG：身份 → 可见域 → Qdrant + ES BM25 双路并行召回（过滤�
 ## 5. 安全设计
 
 - **来源校验 fail-safe**：`mcp.gateway-auth.enabled=true` 且 token 未配置 → 拒绝全部调用（防误配裸奔）；凭证与网关控制面托管同源，生产经 Nacos 配置注入；
-- **纵深防御**：绕过网关直连 `:8090/gateway/mcp`（无 X-MCP-Token）→ 401；标准 `/mcp` 不注册网关路由；`/gateway/mcp` 仅内网网段可达；
+- **纵深防御**：绕过网关直连 `:6400/gateway/mcp`（无 X-MCP-Token）→ 401；标准 `/mcp` 不注册网关路由；`/gateway/mcp` 仅内网网段可达；
 - **防自证身份**：userId 不出现在任何工具签名；身份只来自网关注入头（网关覆盖同名外部头，伪造无效）；
 - **错误不泄露**：调用方错误走标准错误码（`-32600 / -32601 / -32602`），message 只含公开说明，零堆栈、零内部类名；工具执行失败统一 `result.isError=true` + 分档降级文案（可用性档 / 数据异常档 / 内部错误档，内部错误档 error 级日志全量堆栈但不外泄）；HTTP 401 响应体不含任何细节；
 - **无凭证明文**：本服务不缓存、不记录任何令牌明文（凭证即焚由网关 log 阶段完成）。
@@ -215,14 +223,14 @@ src/main/java/com/jizuz/mcpserver
 #       —— 无 MySQL / RocketMQ / Qdrant / ES 等任何数据依赖
 
 # 关键配置（application.yml 或 Nacos：mcp-tool-server.yml）
-#   rag-engine.base-url            # HolaRAG 地址（默认 http://127.0.0.1:8080）
+#   rag-engine.base-url            # HolaRAG 地址（默认 http://127.0.0.1:6300）
 #   rag-engine.*-timeout-millis    # 超时（connect 1000 / read 1500）
 #   weather.api-url                # 天气 API（默认 wttr.in）
 #   weather.*-timeout-millis       # 天气超时（connect 1000 / read 3000，超时预算钳制防无限挂起）
 #   mcp.gateway-auth.enabled       # true 且 token 为空 → fail-safe 全拒
 #   mcp.gateway-auth.token         # 与 DubheHub 控制面凭证托管同源
 
-mvn spring-boot:run   # :8090；/mcp 标准 · /gateway/mcp 网关直连 · /gateway/tools 目录 · /actuator/health+metrics
+mvn spring-boot:run   # :6400；/mcp 标准 · /gateway/mcp 网关直连 · /gateway/tools 目录 · /actuator/health+metrics
 mvn test              # 54/54 全绿（纯 Mock：Weather 4 / Dispatcher 27 / Rag 6 / Controller 17）
 
 # 冒烟要点：GET /gateway/tools（带 X-MCP-Token）→ 6 工具 / 4 分类 / 全 STABLE / 版本 "1"；
@@ -239,5 +247,5 @@ mvn test              # 54/54 全绿（纯 Mock：Weather 4 / Dispatcher 27 / Ra
 | HolaRAG | RAG 引擎：权限模型 §7.1 / 检索链路 §2.4 / 知识库管理面 §2.10 |
 | Chatte | React 19 前端（独立仓库） |
 
-本仓库设计文档：[`design/RAG引擎接入改造.md`](design/RAG引擎接入改造.md)（RAG 能力迁出与薄层化的完整方案与职责边界）、
-[`design/工具分类版本状态元数据改造.md`](design/工具分类版本状态元数据改造.md)（工具治理元数据 / 统一失败语义 / 观测的完整方案）。
+本仓库设计文档：[`design/RAG引擎接入改造.md`](docs/RAG引擎接入改造.md)（RAG 能力迁出与薄层化的完整方案与职责边界）、
+[`design/工具分类版本状态元数据改造.md`](docs/工具分类版本状态元数据改造.md)（工具治理元数据 / 统一失败语义 / 观测的完整方案）。

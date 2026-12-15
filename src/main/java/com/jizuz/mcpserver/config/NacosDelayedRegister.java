@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class NacosDelayedRegister {
 
-    @Value("${server.port:8090}")
+    @Value("${server.port:6400}")
     private Integer serverPort;
 
     private final NacosServiceRegistry registry;
